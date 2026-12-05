@@ -78,6 +78,12 @@ async def lifespan(app: FastAPI):
         except Exception:
             logging.getLogger("quickly").exception("Failed loading unibox sync config; using default interval")
             unibox_interval_minutes = 5
+        try:
+            from app.campaign_lead_status import load_skipped_verification_statuses
+
+            await load_skipped_verification_statuses(db)
+        except Exception:
+            logging.getLogger("quickly").exception("Failed loading verification skip settings")
 
     async with leads_mcp_lifespan():
         # Build the job store (Postgres when available, memory for SQLite/tests)

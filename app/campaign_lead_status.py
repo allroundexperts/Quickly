@@ -19,6 +19,42 @@ LEAD_INTERESTS = frozenset({"interested", "not_interested", "out_of_office", "au
 
 VERIFICATION_BLOCKS_SEND = frozenset({"invalid", "risky", "pending"})
 
+# Verification statuses the user chose to also skip (Settings → Email Verification:
+# "unknown" and/or "catch_all"). Held in memory so the sync eligibility helpers
+# below can use it; loaded at startup and refreshed whenever the setting is saved.
+SKIPPABLE_VERIFICATION_STATUSES = ("unknown", "catch_all")
+_extra_verification_blocks: frozenset[str] = frozenset()
+
+
+def verification_blocked_statuses() -> frozenset[str]:
+    """Every verification status that currently keeps a lead from being sent to."""
+    return VERIFICATION_BLOCKS_SEND | _extra_verification_blocks
+
+
+def set_skipped_verification_statuses(statuses) -> None:
+    global _extra_verification_blocks
+    _extra_verification_blocks = frozenset(s for s in statuses if s in SKIPPABLE_VERIFICATION_STATUSES)
+
+
+async def load_skipped_verification_statuses(db) -> frozenset[str]:
+    """Read the skip settings from the DB into memory and return them."""
+    from app.app_settings import (
+        EMAIL_VERIFICATION_SKIP_CATCH_ALL,
+        EMAIL_VERIFICATION_SKIP_UNKNOWN,
+        get_setting,
+    )
+
+    def _on(v):
+        return (v or "").strip().lower() in ("true", "1", "yes")
+
+    skipped = []
+    if _on(await get_setting(db, EMAIL_VERIFICATION_SKIP_UNKNOWN)):
+        skipped.append("unknown")
+    if _on(await get_setting(db, EMAIL_VERIFICATION_SKIP_CATCH_ALL)):
+        skipped.append("catch_all")
+    set_skipped_verification_statuses(skipped)
+    return _extra_verification_blocks
+
 
 def enrollment_blocks_sends(status: str | None) -> bool:
     if not status:
@@ -33,7 +69,7 @@ def interest_blocks_sends(interest: str | None) -> bool:
 def campaign_lead_may_receive_sends(cl: "CampaignLead", lead: "Lead") -> bool:
     """True if this enrollment should be considered for outbound scheduling."""
     ev = getattr(lead, "email_verification_status", None)
-    if ev in VERIFICATION_BLOCKS_SEND:
+    if ev in verification_blocked_statuses():
         return False
     if getattr(cl, "sending_paused", False):
         return False
@@ -55,7 +91,7 @@ def campaign_lead_schedule_eligibility_clause():
     """
     from app.models import Campaign, CampaignLead, Lead, LeadReply
 
-    _ver = tuple(VERIFICATION_BLOCKS_SEND)
+    _ver = tuple(verification_blocked_statuses())
     has_reply = exists(
         select(1).where(
             LeadReply.lead_id == CampaignLead.lead_id,

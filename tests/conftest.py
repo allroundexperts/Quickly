@@ -55,11 +55,15 @@ def _reset_jobs_auth_cooldown():
     except Exception:  # pragma: no cover - import failure would break everything else
         yield
         return
+    from app.campaign_lead_status import set_skipped_verification_statuses
+
     _inbox_auth_cooldown_until.clear()
     _daily_limit_reported_on.clear()
+    set_skipped_verification_statuses(())
     yield
     _inbox_auth_cooldown_until.clear()
     _daily_limit_reported_on.clear()
+    set_skipped_verification_statuses(())
 
 
 @pytest.fixture

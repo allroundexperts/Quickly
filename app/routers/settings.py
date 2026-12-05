@@ -986,6 +986,8 @@ from app.app_settings import (
     EMAIL_VERIFICATION_CONNECTION_TESTED,
     EMAIL_VERIFICATION_LAST_ERROR,
     EMAIL_VERIFICATION_LAST_ERROR_AT,
+    EMAIL_VERIFICATION_SKIP_CATCH_ALL,
+    EMAIL_VERIFICATION_SKIP_UNKNOWN,
     get_setting,
     put_setting,
 )
@@ -1005,6 +1007,12 @@ class _EmailVerificationSettings(_BaseModel):
     custom_body: str = ""
     # Minimum seconds between verification requests; None keeps the current value
     min_interval_seconds: float | None = _Field(None, ge=0, le=3600)
+    # Also keep these results out of the sending queue; None keeps the current value
+    skip_unknown: bool | None = None
+    skip_catch_all: bool | None = None
+
+
+_skip_recalc_tasks: set = set()  # keep references so the rebuild task is not GC'd
 
 
 def _clean_headers(headers: dict[str, str] | None) -> dict[str, str]:
@@ -1043,6 +1051,8 @@ async def get_email_verification_settings(db: AsyncSession = Depends(get_db)):
         "custom_headers": custom_headers,
         "custom_body": custom_body,
         "min_interval_seconds": await load_min_interval(db),
+        "skip_unknown": (await get_setting(db, EMAIL_VERIFICATION_SKIP_UNKNOWN) or "false").lower() in ("true", "1", "yes"),
+        "skip_catch_all": (await get_setting(db, EMAIL_VERIFICATION_SKIP_CATCH_ALL) or "false").lower() in ("true", "1", "yes"),
         "connection_tested": connection_tested,
         "last_error": last_error,
         "last_error_at": last_error_at,
@@ -1111,11 +1121,33 @@ async def save_email_verification_settings(
     if payload.min_interval_seconds is not None:
         await put_setting(db, EMAIL_VERIFICATION_MIN_INTERVAL, str(payload.min_interval_seconds))
 
+    if payload.skip_unknown is not None:
+        await put_setting(db, EMAIL_VERIFICATION_SKIP_UNKNOWN, str(payload.skip_unknown).lower())
+    if payload.skip_catch_all is not None:
+        await put_setting(db, EMAIL_VERIFICATION_SKIP_CATCH_ALL, str(payload.skip_catch_all).lower())
+
     # Reset connection_tested whenever credentials change
     if creds_changed:
         await put_setting(db, EMAIL_VERIFICATION_CONNECTION_TESTED, "false")
 
     await db.commit()
+
+    # Apply skip changes: drop queued slots for newly skipped leads, or re-queue
+    # leads that are no longer skipped. The rebuild runs in the background.
+    from app.campaign_lead_status import (
+        load_skipped_verification_statuses,
+        verification_blocked_statuses,
+    )
+
+    blocked_before = verification_blocked_statuses()
+    await load_skipped_verification_statuses(db)
+    if verification_blocked_statuses() != blocked_before:
+        import asyncio
+        from app.routers.schedule import run_recalculate_all_in_new_session
+
+        task = asyncio.create_task(run_recalculate_all_in_new_session())
+        _skip_recalc_tasks.add(task)
+        task.add_done_callback(_skip_recalc_tasks.discard)
     raw_key = await get_setting(db, EMAIL_VERIFICATION_API_KEY) or ""
     return {"ok": True, "api_key_masked": _mask_secret(raw_key)}
 

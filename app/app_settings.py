@@ -44,6 +44,9 @@ EMAIL_VERIFICATION_CUSTOM_INVALID_VALUES = "email_verification_custom_invalid_va
 EMAIL_VERIFICATION_CUSTOM_METHOD = "email_verification_custom_method"  # GET | POST
 EMAIL_VERIFICATION_CUSTOM_HEADERS = "email_verification_custom_headers"  # JSON object
 EMAIL_VERIFICATION_CUSTOM_BODY = "email_verification_custom_body"  # body template (POST only)
+# Also keep leads with these verification results out of the sending queue
+EMAIL_VERIFICATION_SKIP_UNKNOWN = "email_verification_skip_unknown"
+EMAIL_VERIFICATION_SKIP_CATCH_ALL = "email_verification_skip_catch_all"
 # Minimum seconds between two verification requests made by the queue worker
 EMAIL_VERIFICATION_MIN_INTERVAL = "email_verification_min_interval_seconds"
 EMAIL_VERIFICATION_MIN_INTERVAL_DEFAULT = 2.0

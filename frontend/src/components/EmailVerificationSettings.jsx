@@ -40,6 +40,8 @@ export default function EmailVerificationSettings() {
   const [customHeaders,      setCustomHeaders]      = useState([]); // [{ key, value }]
   const [customBody,         setCustomBody]         = useState('');
   const [minInterval,        setMinInterval]        = useState('2');
+  const [skipUnknown,        setSkipUnknown]        = useState(false);
+  const [skipCatchAll,       setSkipCatchAll]       = useState(false);
 
   // ── probe ──────────────────────────────────────────────────────────────────
   const [probeEmail,  setProbeEmail]  = useState('');
@@ -75,9 +77,11 @@ export default function EmailVerificationSettings() {
       setCustomHeaders(ch);
       setCustomBody(cb);
       setMinInterval(mi);
+      setSkipUnknown(!!data.skip_unknown);
+      setSkipCatchAll(!!data.skip_catch_all);
       setConnectionTested(data.connection_tested || false);
       setCredsChanged(false);
-      savedStateRef.current = { provider: p, customUrl: cu, customField: cf, customValidValues: cvv, customInvalidValues: civ, customMethod: cm, customHeaders: headersKey(ch), customBody: cb, minInterval: mi };
+      savedStateRef.current = { provider: p, customUrl: cu, customField: cf, customValidValues: cvv, customInvalidValues: civ, customMethod: cm, customHeaders: headersKey(ch), customBody: cb, minInterval: mi, skipUnknown: !!data.skip_unknown, skipCatchAll: !!data.skip_catch_all };
     }).catch(() => {});
   }, []);
 
@@ -123,12 +127,14 @@ export default function EmailVerificationSettings() {
         custom_headers: headersObject(),
         custom_body: bodyForRequest(),
         min_interval_seconds: minIntervalValue(),
+        skip_unknown: skipUnknown,
+        skip_catch_all: skipCatchAll,
       };
       if (apiKey) payload.api_key = apiKey;
       const res = await api.post('/settings/email-verification', payload);
       setApiKey('');
       setApiKeyMasked(res.api_key_masked || '');
-      savedStateRef.current = { provider, customUrl, customField, customValidValues, customInvalidValues, customMethod, customHeaders: headersKey(customHeaders), customBody, minInterval };
+      savedStateRef.current = { provider, customUrl, customField, customValidValues, customInvalidValues, customMethod, customHeaders: headersKey(customHeaders), customBody, minInterval, skipUnknown, skipCatchAll };
       setCustomTestResults(null);
       // Any credential change resets tested state on the backend; mirror that locally
       if (credsChanged) {
@@ -651,6 +657,47 @@ export default function EmailVerificationSettings() {
               </div>
             </div>
 
+            {/* ── Which results to skip when sending (applies to every provider) ── */}
+            <div>
+              <p className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Don't send to
+              </p>
+              <p className="text-xs text-gray-500 mb-2">
+                Invalid and risky addresses are always skipped. You can also skip addresses the
+                provider couldn't confirm. Changing this rebuilds the sending queue.
+              </p>
+              <div className="space-y-1.5">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="rounded mt-0.5"
+                    checked={skipUnknown}
+                    onChange={e => setSkipUnknown(e.target.checked)}
+                  />
+                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                    Unknown
+                    <span className="block text-xs text-gray-500">
+                      The provider couldn't tell whether the mailbox exists.
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="rounded mt-0.5"
+                    checked={skipCatchAll}
+                    onChange={e => setSkipCatchAll(e.target.checked)}
+                  />
+                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                    Catch-all
+                    <span className="block text-xs text-gray-500">
+                      The domain accepts every address, so the mailbox can't be confirmed.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
             {/* ── Save / Test connection ── */}
             <div className="space-y-2">
               {savedStateRef.current != null && (
@@ -663,6 +710,8 @@ export default function EmailVerificationSettings() {
                 headersKey(customHeaders) !== savedStateRef.current.customHeaders ||
                 customBody !== savedStateRef.current.customBody ||
                 minInterval !== savedStateRef.current.minInterval ||
+                skipUnknown !== savedStateRef.current.skipUnknown ||
+                skipCatchAll !== savedStateRef.current.skipCatchAll ||
                 !!apiKey
               ) && (
                 <p className="text-xs text-amber-600 font-medium">⚠ Unsaved changes — click Save to apply</p>

@@ -1691,7 +1691,9 @@ Return the current email verification configuration.
   "custom_method": "GET",
   "custom_headers": {},
   "custom_body": "",
-  "min_interval_seconds": 2.0
+  "min_interval_seconds": 2.0,
+  "skip_unknown": false,
+  "skip_catch_all": false
 }
 ```
 
@@ -1714,6 +1716,8 @@ Save email verification settings.
 | `custom_headers` | object | Extra request headers, e.g. `{"Authorization": "Bearer ..."}`. Values may contain `{email}` |
 | `custom_body` | string | Request body template for `POST` (`{email}` is substituted). JSON bodies are sent as `application/json` unless a `Content-Type` header is set. With a body, `{email}` may appear in the body instead of the URL |
 | `min_interval_seconds` | number | Minimum seconds between verification requests made by the queue (0–3600, default `2`). Omit to keep the current value |
+| `skip_unknown` | bool | Also keep leads whose result is `unknown` out of the sending queue (default `false`). `invalid`, `risky` and `pending` are always skipped. Omit to keep the current value |
+| `skip_catch_all` | bool | Same, for `catch_all` results (default `false`). Changing either setting rebuilds the queue in the background |
 
 ### `POST /api/settings/email-verification/test`
 

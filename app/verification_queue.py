@@ -33,6 +33,7 @@ from app.email_verification import (
     UNKNOWN,
     VerificationResult,
 )
+from app.campaign_lead_status import verification_blocked_statuses
 from app.models import CampaignLead, Lead, QueueSlot, VerificationJob, VerificationJobItem
 from app.time import utcnow
 
@@ -366,7 +367,7 @@ async def _apply_result(
 
     lead.email_verification_status = new_status
     lead.email_verification_result = vr.raw
-    if new_status in BLOCK_SEND_STATUSES:
+    if new_status in BLOCK_SEND_STATUSES or new_status in verification_blocked_statuses():
         cl_ids = (
             await db.execute(select(CampaignLead.id).where(CampaignLead.lead_id == lead.id))
         ).scalars().all()
