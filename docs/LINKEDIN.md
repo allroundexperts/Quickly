@@ -1,7 +1,7 @@
 # LinkedIn channel
 
 Quickly can run LinkedIn outreach next to email: connect LinkedIn accounts, upload
-lists of LinkedIn profiles, and (next milestone) send connection requests and
+lists of LinkedIn profiles, and run campaigns that send connection requests and
 follow-up messages on a daily, randomized schedule.
 
 > **Risk:** automating a LinkedIn account breaks LinkedIn's User Agreement. Accounts
@@ -56,6 +56,41 @@ URLs (`LinkedIn URL`, `Profile URL`, or any column whose values are profile URLs
 kept as a custom field for message templates. URLs are normalized, so the same person
 in two lists or two URL formats is stored once.
 
+## Campaigns
+
+A campaign is a connection request (with an optional note of up to 300 characters)
+followed by up to nine messages. The first message goes a set number of days after
+the person accepts; each later one a set number of days after the previous message.
+Templates take `{{first_name}}`, `{{last_name}}`, `{{company}}`, `{{title}}` and any
+CSV column, like `{{industry}}`.
+
+Choose one or more sending accounts and add lead lists, then start the campaign. Each
+lead stays with the account that sent its request. A person already being contacted
+by another campaign is skipped. The sequence stops for a lead as soon as they reply.
+
+## The engine
+
+The worker runs a planner every minute. For each active, signed-in account it:
+
+- works only inside the account's working hours, in the account's timezone, with the
+  start shifted 0 to 60 minutes each day, and takes one random rest day per week;
+- starts accounts at random times, so they never all start together, and never opens
+  more than `LINKEDIN_MAX_BROWSERS` browsers at once;
+- spreads the day's budget over several short sessions. A session browses the feed,
+  checks for accepted requests every 2 to 4 hours, sends due messages, then sends 3 to
+  6 connection requests, with 45 to 150 seconds (sometimes 4 to 10 minutes) between
+  actions, curved mouse movement and uneven typing;
+- keeps daily volume within the account's caps with ±20% daily variation, and ramps
+  new accounts up from 5 requests a day by 2 a day while warm-up is on;
+- pauses the account if fewer than 20% of its last 25 requests (older than a week) were
+  accepted, and stops it if LinkedIn signs it out, shows a checkpoint, or says the
+  weekly invitation limit is reached (requests resume a day later).
+
+Every action is logged under the campaign's **Recent activity**. When a LinkedIn page
+doesn't look as expected, the worker saves a screenshot under
+`/data/linkedin/debug/` and records the error on the lead. All LinkedIn selectors live
+in `app/linkedin/worker/linkedin_ui.py`.
+
 ## Environment variables
 
 | Variable | Where | Default | Purpose |
@@ -66,9 +101,11 @@ in two lists or two URL formats is stored once.
 | `LINKEDIN_BROWSER_CHANNEL` | worker | `chrome` | `chrome` or `chromium` |
 | `LINKEDIN_BROWSER_PATH` | worker | unset | Use a specific browser binary instead |
 | `LINKEDIN_HEADLESS` | worker | `1` | Set `0` to watch the browser when debugging locally |
+| `LINKEDIN_ENGINE` | worker | `1` | Set `0` to stop all automatic sending |
 
-`LINKEDIN_PROXY_CHECK_URL` and `LINKEDIN_LOGIN_URL` exist only to point the worker at
-fake pages in local tests.
+`LINKEDIN_PROXY_CHECK_URL`, `LINKEDIN_LOGIN_URL`, `LINKEDIN_TEST_BASE_URL` and
+`LINKEDIN_TIME_SCALE` exist only to point the worker at fake pages and shorten waits
+in local tests.
 
 ## Running locally without Docker
 

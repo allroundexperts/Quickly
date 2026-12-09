@@ -20,6 +20,8 @@ import LinkedInAccountDetail from './pages/linkedin/AccountDetail';
 import LinkedInLiveLogin from './pages/linkedin/LiveLogin';
 import LinkedInLeadLists from './pages/linkedin/LeadLists';
 import LinkedInLeadListDetail from './pages/linkedin/LeadListDetail';
+import LinkedInCampaigns from './pages/linkedin/Campaigns';
+import LinkedInCampaignDetail from './pages/linkedin/CampaignDetail';
 import { api } from './api';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import SplashScreen from './components/SplashScreen';
@@ -75,7 +77,9 @@ function AppRoutes() {
               <Route path="/deliverability-tips" element={<DeliverabilityTips />} />
               <Route path="/system-health" element={<SystemHealth />} />
               <Route path="/notifications" element={<Notifications />} />
-              <Route path="/linkedin" element={<Navigate to="/linkedin/accounts" replace />} />
+              <Route path="/linkedin" element={<Navigate to="/linkedin/campaigns" replace />} />
+              <Route path="/linkedin/campaigns" element={<LinkedInCampaigns />} />
+              <Route path="/linkedin/campaigns/:id" element={<LinkedInCampaignDetail />} />
               <Route path="/linkedin/accounts" element={<LinkedInAccounts />} />
               <Route path="/linkedin/accounts/:id" element={<LinkedInAccountDetail />} />
               <Route path="/linkedin/accounts/:id/login" element={<LinkedInLiveLogin />} />

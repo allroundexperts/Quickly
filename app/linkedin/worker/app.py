@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.linkedin import tokens
 from app.linkedin.worker.browser import profile_dir
+from app.linkedin.worker.engine import engine, engine_enabled
 from app.linkedin.worker.live_login import run_live_login
 from app.linkedin.worker.proxy_check import check_account_proxy
 from app.linkedin.worker.slots import slot_stats
@@ -50,7 +51,13 @@ async def _load_shared_settings() -> None:
 async def lifespan(_app: FastAPI):
     await _load_shared_settings()
     log.info("LinkedIn worker ready (%s)", slot_stats())
+    task = None
+    if engine_enabled():
+        task = asyncio.create_task(engine.run_forever())
     yield
+    if task:
+        engine.stop()
+        task.cancel()
 
 
 app = FastAPI(title="Quickly LinkedIn worker", lifespan=lifespan)
@@ -70,7 +77,13 @@ class AccountRef(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "slots": slot_stats()}
+    return {
+        "ok": True,
+        "slots": slot_stats(),
+        "engine": engine_enabled(),
+        "sessions_running": sorted(engine.running),
+        "next_sessions": {str(k): v.isoformat() + "Z" for k, v in engine.next_session.items()},
+    }
 
 
 @app.post("/internal/proxy-check")

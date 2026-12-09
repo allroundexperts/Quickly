@@ -483,3 +483,385 @@ async def delete_lead_list(list_id: int, db: AsyncSession = Depends(get_db)):
     if lead_list is None:
         raise HTTPException(status_code=404, detail="List not found")
     await db.delete(lead_list)
+
+
+# ---------------------------------------------------------------------------
+# Campaigns
+# ---------------------------------------------------------------------------
+
+from app.linkedin import campaign_logic, planning  # noqa: E402
+from app.linkedin.models import (  # noqa: E402
+    LinkedInAction,
+    LinkedInCampaign,
+    LinkedInCampaignAccount,
+    LinkedInCampaignLead,
+    LinkedInStep,
+)
+from app.time import utcnow  # noqa: E402
+
+LEAD_STATES = ("queued", "invited", "connected", "messaging", "replied", "finished", "failed", "skipped")
+
+
+class StepIn(BaseModel):
+    step_type: str
+    wait_days: int = Field(default=0, ge=0, le=90)
+    body: str | None = Field(default=None, max_length=planning.MESSAGE_MAX_CHARS)
+
+
+class CampaignIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+
+
+class CampaignUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    steps: list[StepIn] | None = None
+    account_ids: list[int] | None = None
+
+    @field_validator("steps")
+    @classmethod
+    def _steps(cls, steps: list[StepIn] | None) -> list[StepIn] | None:
+        if steps is None:
+            return steps
+        if not steps or steps[0].step_type != "connect":
+            raise ValueError("The first step must be a connection request")
+        if len(steps) > 10:
+            raise ValueError("A campaign can have at most 10 steps")
+        for i, s in enumerate(steps):
+            if s.step_type not in ("connect", "message"):
+                raise ValueError("step_type must be connect or message")
+            if i > 0 and s.step_type != "message":
+                raise ValueError("Only the first step can be a connection request")
+            if s.step_type == "connect" and s.body and len(s.body) > planning.NOTE_MAX_CHARS:
+                raise ValueError(f"A connection note can be at most {planning.NOTE_MAX_CHARS} characters")
+            if s.step_type == "message" and not (s.body or "").strip():
+                raise ValueError(f"Message {i} is empty")
+        return steps
+
+
+async def _get_campaign(db: AsyncSession, campaign_id: int) -> LinkedInCampaign:
+    campaign = await db.get(LinkedInCampaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    return campaign
+
+
+async def _state_counts(db: AsyncSession, campaign_ids: list[int] | None = None) -> dict[int, dict[str, int]]:
+    q = select(LinkedInCampaignLead.campaign_id, LinkedInCampaignLead.state, func.count()).group_by(
+        LinkedInCampaignLead.campaign_id, LinkedInCampaignLead.state
+    )
+    if campaign_ids is not None:
+        q = q.where(LinkedInCampaignLead.campaign_id.in_(campaign_ids))
+    out: dict[int, dict[str, int]] = {}
+    for cid, state, n in (await db.execute(q)).all():
+        out.setdefault(cid, {s: 0 for s in LEAD_STATES})[state] = n
+    return out
+
+
+async def _invite_counts(db: AsyncSession, campaign_ids: list[int] | None = None) -> dict[int, tuple[int, int]]:
+    """Requests this campaign actually sent, and how many of those were accepted.
+
+    Leads who were already 1st-degree connections never got a request, so they are left
+    out of the acceptance rate.
+    """
+    q = (
+        select(
+            LinkedInCampaignLead.campaign_id,
+            func.count(LinkedInCampaignLead.invited_at),
+            func.count(LinkedInCampaignLead.connected_at),
+        )
+        .where(LinkedInCampaignLead.invited_at.is_not(None))
+        .group_by(LinkedInCampaignLead.campaign_id)
+    )
+    if campaign_ids is not None:
+        q = q.where(LinkedInCampaignLead.campaign_id.in_(campaign_ids))
+    return {cid: (sent, accepted) for cid, sent, accepted in (await db.execute(q)).all()}
+
+
+def _funnel(counts: dict[str, int], invites: tuple[int, int] = (0, 0)) -> dict:
+    total = sum(counts.values())
+    connected = sum(counts.get(s, 0) for s in ("connected", "messaging", "replied", "finished"))
+    return {
+        "total": total,
+        "invited": invites[0],
+        "accepted": invites[1],
+        "connected": connected,
+        "replied": counts.get("replied", 0),
+        "by_state": counts,
+    }
+
+
+async def _campaign_out(db: AsyncSession, c: LinkedInCampaign) -> dict:
+    steps = await campaign_logic.steps_for(db, c.id)
+    account_ids = (
+        await db.execute(select(LinkedInCampaignAccount.account_id).where(LinkedInCampaignAccount.campaign_id == c.id))
+    ).scalars().all()
+    counts = (await _state_counts(db, [c.id])).get(c.id, {s: 0 for s in LEAD_STATES})
+    invites = (await _invite_counts(db, [c.id])).get(c.id, (0, 0))
+    return {
+        "id": c.id,
+        "name": c.name,
+        "status": c.status,
+        "created_at": c.created_at,
+        "steps": [{"step_type": s.step_type, "wait_days": s.wait_days, "body": s.body} for s in steps],
+        "account_ids": sorted(account_ids),
+        "stats": _funnel(counts, invites),
+    }
+
+
+@router.get("/campaigns")
+async def list_campaigns(db: AsyncSession = Depends(get_db)):
+    campaigns = (await db.execute(select(LinkedInCampaign).order_by(LinkedInCampaign.id.desc()))).scalars().all()
+    counts = await _state_counts(db)
+    invites = await _invite_counts(db)
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "status": c.status,
+            "created_at": c.created_at,
+            "stats": _funnel(counts.get(c.id, {s: 0 for s in LEAD_STATES}), invites.get(c.id, (0, 0))),
+        }
+        for c in campaigns
+    ]
+
+
+@router.post("/campaigns", status_code=201)
+async def create_campaign(body: CampaignIn, db: AsyncSession = Depends(get_db)):
+    campaign = LinkedInCampaign(name=body.name.strip())
+    db.add(campaign)
+    await db.flush()
+    # Start every campaign with a connection request and one follow-up to edit.
+    db.add_all(
+        [
+            LinkedInStep(campaign_id=campaign.id, position=0, step_type="connect", wait_days=0, body=""),
+            LinkedInStep(
+                campaign_id=campaign.id,
+                position=1,
+                step_type="message",
+                wait_days=1,
+                body="Hi {{first_name}}, thanks for connecting!",
+            ),
+        ]
+    )
+    await db.flush()
+    return await _campaign_out(db, campaign)
+
+
+@router.get("/campaigns/{campaign_id}")
+async def get_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
+    return await _campaign_out(db, await _get_campaign(db, campaign_id))
+
+
+@router.put("/campaigns/{campaign_id}")
+async def update_campaign(campaign_id: int, body: CampaignUpdate, db: AsyncSession = Depends(get_db)):
+    campaign = await _get_campaign(db, campaign_id)
+    if body.name is not None:
+        campaign.name = body.name.strip()
+    if body.steps is not None:
+        existing = await campaign_logic.steps_for(db, campaign.id)
+        for s in existing:
+            await db.delete(s)
+        await db.flush()
+        db.add_all(
+            [
+                LinkedInStep(
+                    campaign_id=campaign.id,
+                    position=i,
+                    step_type=s.step_type,
+                    wait_days=0 if i == 0 else s.wait_days,
+                    body=(s.body or "").strip(),
+                )
+                for i, s in enumerate(body.steps)
+            ]
+        )
+    if body.account_ids is not None:
+        ids = sorted(set(body.account_ids))
+        found = (await db.execute(select(LinkedInAccount.id).where(LinkedInAccount.id.in_(ids)))).scalars().all()
+        if len(found) != len(ids):
+            raise HTTPException(status_code=422, detail="Unknown LinkedIn account")
+        current = (
+            await db.execute(select(LinkedInCampaignAccount).where(LinkedInCampaignAccount.campaign_id == campaign.id))
+        ).scalars().all()
+        for row in current:
+            if row.account_id not in ids:
+                await db.delete(row)
+        have = {row.account_id for row in current}
+        db.add_all([LinkedInCampaignAccount(campaign_id=campaign.id, account_id=i) for i in ids if i not in have])
+    await db.flush()
+    return await _campaign_out(db, campaign)
+
+
+class EnrollIn(BaseModel):
+    list_id: int
+
+
+@router.post("/campaigns/{campaign_id}/leads")
+async def add_list_to_campaign(campaign_id: int, body: EnrollIn, db: AsyncSession = Depends(get_db)):
+    campaign = await _get_campaign(db, campaign_id)
+    if await db.get(LinkedInLeadList, body.list_id) is None:
+        raise HTTPException(status_code=404, detail="List not found")
+    return await campaign_logic.enroll_list(db, campaign, body.list_id)
+
+
+@router.get("/campaigns/{campaign_id}/leads")
+async def list_campaign_leads(
+    campaign_id: int, state: str | None = None, page: int = 1, page_size: int = 100, db: AsyncSession = Depends(get_db)
+):
+    await _get_campaign(db, campaign_id)
+    page, page_size = max(1, page), min(max(1, page_size), 500)
+    q = select(LinkedInCampaignLead).where(LinkedInCampaignLead.campaign_id == campaign_id)
+    if state:
+        q = q.where(LinkedInCampaignLead.state == state)
+    total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
+    from sqlalchemy.orm import selectinload
+
+    rows = (
+        await db.execute(
+            q.options(selectinload(LinkedInCampaignLead.lead), selectinload(LinkedInCampaignLead.account))
+            .order_by(LinkedInCampaignLead.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "leads": [
+            {
+                "id": cl.id,
+                "state": cl.state,
+                "current_step": cl.current_step,
+                "next_action_at": cl.next_action_at,
+                "invited_at": cl.invited_at,
+                "connected_at": cl.connected_at,
+                "replied_at": cl.replied_at,
+                "error": cl.error,
+                "account": cl.account.name if cl.account else None,
+                "lead": {
+                    "id": cl.lead.id,
+                    "profile_url": cl.lead.profile_url,
+                    "name": " ".join(x for x in (cl.lead.first_name, cl.lead.last_name) if x) or None,
+                    "company": cl.lead.company,
+                },
+            }
+            for cl in rows
+        ],
+    }
+
+
+@router.post("/campaigns/{campaign_id}/start")
+async def start_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
+    campaign = await _get_campaign(db, campaign_id)
+    out = await _campaign_out(db, campaign)
+    problems = []
+    if not out["account_ids"]:
+        problems.append("choose at least one LinkedIn account")
+    if out["stats"]["total"] == 0:
+        problems.append("add a lead list")
+    if not out["steps"] or out["steps"][0]["step_type"] != "connect":
+        problems.append("start the sequence with a connection request")
+    if problems:
+        raise HTTPException(status_code=422, detail="Before starting, " + " and ".join(problems) + ".")
+    campaign.status = "active"
+    await db.flush()
+    return await _campaign_out(db, campaign)
+
+
+@router.post("/campaigns/{campaign_id}/pause")
+async def pause_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
+    campaign = await _get_campaign(db, campaign_id)
+    if campaign.status == "active":
+        campaign.status = "paused"
+    await db.flush()
+    return await _campaign_out(db, campaign)
+
+
+@router.delete("/campaigns/{campaign_id}", status_code=204)
+async def delete_campaign(campaign_id: int, db: AsyncSession = Depends(get_db)):
+    campaign = await _get_campaign(db, campaign_id)
+    await db.delete(campaign)
+
+
+@router.post("/preview")
+async def preview_template(body: dict, db: AsyncSession = Depends(get_db)):
+    """Render a template against a sample lead from a campaign (or a placeholder lead)."""
+    template = str(body.get("body") or "")
+    lead = None
+    if body.get("campaign_id"):
+        lead = (
+            await db.execute(
+                select(LinkedInLead)
+                .join(LinkedInCampaignLead, LinkedInCampaignLead.lead_id == LinkedInLead.id)
+                .where(LinkedInCampaignLead.campaign_id == int(body["campaign_id"]))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    if lead is None:
+        lead = LinkedInLead(first_name="Jane", last_name="Doe", company="Acme", title="CTO", custom_data={})
+    text = planning.render(template, lead)
+    return {"text": text, "chars": len(text)}
+
+
+# ---------------------------------------------------------------------------
+# Activity and usage
+# ---------------------------------------------------------------------------
+
+
+@router.get("/activity")
+async def activity(
+    account_id: int | None = None, campaign_id: int | None = None, limit: int = 100, db: AsyncSession = Depends(get_db)
+):
+    from sqlalchemy.orm import selectinload
+
+    q = select(LinkedInAction).order_by(LinkedInAction.id.desc()).limit(min(max(1, limit), 500))
+    if account_id:
+        q = q.where(LinkedInAction.account_id == account_id)
+    if campaign_id:
+        q = q.join(LinkedInCampaignLead, LinkedInCampaignLead.id == LinkedInAction.campaign_lead_id).where(
+            LinkedInCampaignLead.campaign_id == campaign_id
+        )
+    rows = (await db.execute(q.options(selectinload(LinkedInAction.account)))).scalars().all()
+    lead_names: dict[int, str] = {}
+    cl_ids = [a.campaign_lead_id for a in rows if a.campaign_lead_id]
+    if cl_ids:
+        for cl_id, first, last, url in (
+            await db.execute(
+                select(LinkedInCampaignLead.id, LinkedInLead.first_name, LinkedInLead.last_name, LinkedInLead.profile_url)
+                .join(LinkedInLead, LinkedInLead.id == LinkedInCampaignLead.lead_id)
+                .where(LinkedInCampaignLead.id.in_(cl_ids))
+            )
+        ).all():
+            lead_names[cl_id] = " ".join(x for x in (first, last) if x) or url
+    return [
+        {
+            "id": a.id,
+            "account": a.account.name if a.account else None,
+            "action_type": a.action_type,
+            "status": a.status,
+            "lead": lead_names.get(a.campaign_lead_id),
+            "error": a.error,
+            "at": a.done_at or a.started_at or a.scheduled_at,
+            "payload": a.payload,
+        }
+        for a in rows
+    ]
+
+
+@router.get("/usage")
+async def usage(db: AsyncSession = Depends(get_db)):
+    """Today's sends and remaining budget per account (in each account's local day)."""
+    now = utcnow()
+    accounts = (await db.execute(select(LinkedInAccount).order_by(LinkedInAccount.id))).scalars().all()
+    out = []
+    for a in accounts:
+        b = await campaign_logic.budgets(db, a, now)
+        out.append(
+            {
+                "account_id": a.id,
+                **b,
+                "warmup_cap": planning.warmup_cap(a, now),
+                "working_now": planning.is_working_time(a, now),
+            }
+        )
+    return out

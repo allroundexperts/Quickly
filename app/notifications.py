@@ -144,6 +144,9 @@ def build_notification(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
                 f"**{inbox_email}**'s OAuth token could not be refreshed. "
                 f"Please reconnect the inbox."
             )
+    elif event_type.startswith("linkedin."):
+        title = data.get("title") or "LinkedIn account update"
+        message = data.get("message") or ""
     else:
         title = f"Quickly notification — {event_type}"
         message = f"Event: {event_type} at {ts}"

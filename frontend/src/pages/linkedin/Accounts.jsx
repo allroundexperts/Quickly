@@ -11,11 +11,16 @@ export default function LinkedInAccounts() {
   const [accounts, setAccounts] = useState(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState(null);
+  const [usage, setUsage] = useState({});
   const notify = useNotify();
   const navigate = useNavigate();
 
   useEffect(() => {
     api.get('/linkedin/accounts').then(setAccounts).catch((e) => setError(e.message));
+    api
+      .get('/linkedin/usage')
+      .then((rows) => setUsage(Object.fromEntries(rows.map((u) => [u.account_id, u]))))
+      .catch(() => {});
   }, []);
 
   async function create(form) {
@@ -63,7 +68,8 @@ export default function LinkedInAccounts() {
                 <th className="px-4 py-3 font-medium">Name</th>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Proxy exit</th>
-                <th className="px-4 py-3 font-medium">Requests / day</th>
+                <th className="px-4 py-3 font-medium">Requests today</th>
+                <th className="px-4 py-3 font-medium">Messages today</th>
                 <th className="px-4 py-3 font-medium">Working hours</th>
               </tr>
             </thead>
@@ -75,7 +81,13 @@ export default function LinkedInAccounts() {
                   </td>
                   <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
                   <td className="px-4 py-3 text-gray-600">{a.proxy_ip ? `${a.proxy_ip} (${a.proxy_country || '?'})` : 'Not verified'}</td>
-                  <td className="px-4 py-3 text-gray-600">{a.daily_invite_cap}</td>
+                  <td className="px-4 py-3 text-gray-600">
+                    {usage[a.id] ? `${usage[a.id].invites_today} of ${usage[a.id].invites_today + usage[a.id].invite_budget}` : '–'}
+                    <div className="text-xs text-gray-400">cap {a.daily_invite_cap}/day, {a.weekly_invite_cap}/week</div>
+                  </td>
+                  <td className="px-4 py-3 text-gray-600">
+                    {usage[a.id] ? `${usage[a.id].messages_today} of ${usage[a.id].messages_today + usage[a.id].message_budget}` : '–'}
+                  </td>
                   <td className="px-4 py-3 text-gray-600">{a.work_start} to {a.work_end} {a.timezone}</td>
                 </tr>
               ))}
