@@ -16,6 +16,7 @@
   <a href="docs/API.md">API Docs</a> &nbsp;|&nbsp;
   <a href="docs/MCP.md">MCP (AI agents)</a> &nbsp;|&nbsp;
   <a href="docs/WEBHOOKS.md">Webhooks</a> &nbsp;|&nbsp;
+  <a href="docs/LINKEDIN.md">LinkedIn</a> &nbsp;|&nbsp;
   <a href="docs/CONTRIBUTORS.md">Contributing</a>
 </p>
 

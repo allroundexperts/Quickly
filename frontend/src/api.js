@@ -223,6 +223,31 @@ export const api = {
     return res.json();
   },
   download: (path) => downloadRequest(path),
+  /** Multipart upload of a file plus extra text fields (e.g. a list name). */
+  uploadForm: async (path, file, fields = {}) => {
+    const build = () => {
+      const form = new FormData();
+      form.append('file', file);
+      Object.entries(fields).forEach(([k, v]) => {
+        if (v != null) form.append(k, v);
+      });
+      return form;
+    };
+    let res = await fetch(API_ROOT + path, { method: 'POST', body: build(), headers: _authHeaders() });
+    if (res.status === 401) {
+      try {
+        const newToken = await _refreshAccessToken();
+        res = await fetch(API_ROOT + path, { method: 'POST', body: build(), headers: { Authorization: `Bearer ${newToken}` } });
+      } catch {
+        _redirectToLoginIfNeeded();
+        throw new Error('Session expired');
+      }
+    }
+    if (!res.ok) {
+      throw await _errorFromResponse(res);
+    }
+    return res.json();
+  },
   downloadPost: (path, data) => postJsonForDownload(path, data),
   /** Multipart upload with optional password field (restore preview). */
   uploadMultipart: async (path, file, fields = {}) => {

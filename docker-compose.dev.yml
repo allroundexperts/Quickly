@@ -35,6 +35,24 @@ services:
       QUICKLY_LOCAL_DISK_BACKUPS: "1"
       # Source dev: show CNAME custom tracking UI (image defaults to prebuilt=1).
       QUICKLY_PREBUILT_IMAGE: "0"
+      LINKEDIN_WORKER_URL: "http://linkedin-worker:8100"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  linkedin-worker:
+    # Runs the browsers for the LinkedIn channel (proxy checks, live login, outreach).
+    build:
+      context: .
+      dockerfile: Dockerfile.linkedin-worker
+    command: uvicorn app.linkedin.worker.app:app --host 0.0.0.0 --port 8100 --reload --reload-dir app
+    volumes:
+      - ./app:/app/app
+      - linkedin_data_dev:/data/linkedin
+    shm_size: "1gb"
+    env_file: .env
+    environment:
+      DATABASE_URL: "postgresql+asyncpg://postgres:postgres@db:5432/quickly"
     depends_on:
       db:
         condition: service_healthy
@@ -70,9 +88,11 @@ services:
     env_file: .env
     environment:
       VITE_API_URL: "http://backend:8000"
+      VITE_LINKEDIN_WORKER_URL: "http://linkedin-worker:8100"
     depends_on:
       backend:
         condition: service_started
 
 volumes:
   pgdata_dev:
+  linkedin_data_dev:

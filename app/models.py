@@ -1017,3 +1017,7 @@ class VerificationJobItem(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
     job = relationship("VerificationJob", back_populates="items")
     lead = relationship("Lead")
+
+
+# LinkedIn channel tables live in their own module; import so create_all sees them.
+from app.linkedin import models as _linkedin_models  # noqa: E402,F401

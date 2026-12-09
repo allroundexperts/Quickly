@@ -33,8 +33,27 @@ services:
       DATABASE_URL: "postgresql+asyncpg://postgres:postgres@db:5432/quickly"
       # Settings → Backup: save dumps under /app/backups (default folder name "backups")
       QUICKLY_LOCAL_DISK_BACKUPS: "1"
+      LINKEDIN_WORKER_URL: "http://linkedin-worker:8100"
     volumes:
       - ./backups:/app/backups
+
+  linkedin-worker:
+    # Runs the browsers for the LinkedIn channel (proxy checks, live login, outreach).
+    build:
+      context: .
+      dockerfile: Dockerfile.linkedin-worker
+    restart: unless-stopped
+    expose:
+      - "8100"  # internal only; Caddy routes the live-login socket here
+    shm_size: "1gb"
+    env_file: .env
+    environment:
+      DATABASE_URL: "postgresql+asyncpg://postgres:postgres@db:5432/quickly"
+    volumes:
+      - linkedin_data:/data/linkedin
+    depends_on:
+      db:
+        condition: service_healthy
 
   caddy:
     image: caddy:alpine
@@ -54,3 +73,4 @@ volumes:
   pgdata:
     external: true
     name: quickly_pgdata
+  linkedin_data:

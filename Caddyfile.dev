@@ -14,6 +14,10 @@
 # 2. HTTP on :80 (set CADDY_HOST in .env for a hostname), or https://localhost (internal cert).
 
 {$CADDY_HOST::80} {
+    # LinkedIn live-login WebSocket is served by the LinkedIn worker.
+    handle /api/linkedin/live-login* {
+        reverse_proxy linkedin-worker:8100
+    }
     reverse_proxy backend:8000 {
         header_up X-Real-IP {remote_host}
         header_up X-Forwarded-Proto {scheme}
@@ -22,6 +26,10 @@
 
 localhost {
     tls internal
+    # LinkedIn live-login WebSocket is served by the LinkedIn worker.
+    handle /api/linkedin/live-login* {
+        reverse_proxy linkedin-worker:8100
+    }
     reverse_proxy backend:8000 {
         header_up X-Real-IP {remote_host}
         header_up X-Forwarded-Proto {scheme}

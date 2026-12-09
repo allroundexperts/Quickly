@@ -22,6 +22,13 @@ export default defineConfig({
     },
 
     proxy: {
+      // LinkedIn live login streams the account's browser over a WebSocket
+      // served by the LinkedIn worker (must come before the generic /api rule).
+      '/api/linkedin/live-login': {
+        target: process.env.VITE_LINKEDIN_WORKER_URL || 'http://localhost:8100',
+        changeOrigin: true,
+        ws: true,
+      },
       // During development proxy API requests to the backend.  The target
       // can be overridden by the VITE_API_URL environment variable which
       // is helpful when running inside Docker compose (the backend lives on a

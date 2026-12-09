@@ -1,0 +1,25 @@
+# LinkedIn worker: runs the browsers for the LinkedIn channel.
+# Shares the app/ code and database with the main Quickly container.
+FROM python:3.12-slim
+ARG TARGETARCH
+WORKDIR /app
+
+COPY requirements.txt constraints.txt requirements-linkedin.txt ./
+RUN pip install --no-cache-dir -c constraints.txt -r requirements.txt \
+    && pip install --no-cache-dir -r requirements-linkedin.txt
+
+# Google Chrome on amd64 (closest to a real user's browser); Chromium elsewhere.
+RUN if [ "$TARGETARCH" = "arm64" ]; then \
+      python -m playwright install --with-deps chromium; \
+    else \
+      python -m playwright install --with-deps chrome; \
+    fi \
+    && rm -rf /var/lib/apt/lists/*
+RUN if [ "$TARGETARCH" = "arm64" ]; then echo "LINKEDIN_BROWSER_CHANNEL=chromium" > /etc/linkedin-browser; fi
+
+COPY app/ ./app/
+
+ENV LINKEDIN_DATA_DIR=/data/linkedin
+VOLUME ["/data/linkedin"]
+EXPOSE 8100
+CMD ["sh", "-c", "[ -f /etc/linkedin-browser ] && export $(cat /etc/linkedin-browser); exec uvicorn app.linkedin.worker.app:app --host 0.0.0.0 --port 8100"]

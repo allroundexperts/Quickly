@@ -13,6 +13,7 @@ import {
   RiHeartPulseLine,
   RiContactsLine,
   RiNotification3Line,
+  RiLinkedinBoxLine,
 } from 'react-icons/ri';
 import { useUniboxNotifications } from '../../context/UniboxNotificationsContext';
 import { useNotifications } from '../../context/NotificationsContext';
@@ -26,6 +27,7 @@ const links = [
   { to: '/leads', label: 'Leads', icon: <RiContactsLine size={20} /> },
   { to: '/inboxes', label: 'Inboxes', icon: <RiMailLine size={20} /> },
   { to: '/unibox', label: 'Unibox', icon: <RiInboxLine size={20} /> },
+  { to: '/linkedin', label: 'LinkedIn', icon: <RiLinkedinBoxLine size={20} /> },
   { to: '/schedule', label: 'Schedule', icon: <RiCalendarScheduleLine size={20} /> },
   { to: '/notifications', label: 'Notifications', icon: <RiNotification3Line size={20} /> },
   { to: '/settings#general', label: 'Settings', icon: <RiSettingsLine size={20} /> },
