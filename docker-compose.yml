@@ -39,6 +39,8 @@ services:
 
   linkedin-worker:
     # Runs the browsers for the LinkedIn channel (proxy checks, live login, outreach).
+    # Pulled from Docker Hub; `docker compose build` rebuilds it from source instead.
+    image: allroundexperts/quickly-linkedin-worker:latest
     build:
       context: .
       dockerfile: Dockerfile.linkedin-worker

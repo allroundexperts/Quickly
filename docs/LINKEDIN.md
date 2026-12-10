@@ -37,9 +37,10 @@ follow-up messages on a daily, randomized schedule.
    Quickly tests the proxy and shows its exit IP and country.
 4. Click **Sign in to LinkedIn** and sign in through the live view.
 
-The production `docker-compose.yml` still pulls the `app` image from Docker Hub. Until
-an image with the LinkedIn channel is published, build the app from source
-(`build: .`) or publish a new image first.
+In production the worker image is `allroundexperts/quickly-linkedin-worker`, published
+with the same version tags as `allroundexperts/quickly`. Run it next to the app with
+the same `.env` and database, as in `docker-compose.yml`, and keep
+`/data/linkedin` on a volume.
 
 ## Proxies
 
